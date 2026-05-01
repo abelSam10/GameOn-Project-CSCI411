@@ -1,0 +1,38 @@
+:root {
+  --turf-dark: #0D3311;
+  --turf: #1B5E20;
+  --turf-light: #2E7D32;
+  --field-line: rgba(255, 255, 255, 0.15);
+  --gold: #F9A825;
+  --gold-light: #FDD835;
+  --orange: #EF6C00;
+  --whistle: #E53935;
+  --sky: #0D47A1;
+  --net: #E8F5E9;
+  --chalk: #FAFAFA;
+  --scoreboard-bg: #111;
+  --scoreboard-text: #4CAF50;
+  --scoreboard-amber: #F9A825;
+  --card-bg: linear-gradient(145deg, #1a1a1a 0%, #0f1f0f 100%);
+  --card-border: #2a3a2a;
+}
+
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  padding: 0;
+  background: var(--turf-dark);
+  color: var(--net);
+  font-family: 'Barlow', system-ui, sans-serif;
+}
+
+input, select, textarea, button {
+  font-family: inherit;
+}
+
+input[type="datetime-local"]::-webkit-calendar-picker-indicator {
+  filter: invert(1);
+}
