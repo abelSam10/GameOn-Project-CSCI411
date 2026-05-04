@@ -26,9 +26,9 @@ export default function NotificationsPage() {
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<'all' | 'messages' | 'invites'>('all');
 
-  const currentUser = localStorage.getItem('userId') || '';
+  const [currentUser] = useState(() => localStorage.getItem('userId') || '');
 
-  useEffect(() => { loadNotifications(); }, []);
+  useEffect(() => { loadNotifications(); }, [currentUser]);
 
   const loadNotifications = async () => {
     try {

@@ -27,8 +27,8 @@ const menu = [
 const Layout = () => {
   const navigate = useNavigate();
   const location = useLocation();
-  const userName = localStorage.getItem('userName') || '';
-  const currentUser = localStorage.getItem('userId') || '';
+  const [userName] = useState(() => localStorage.getItem('userName') || '');
+  const [currentUser] = useState(() => localStorage.getItem('userId') || '');
   const [unreadCount, setUnreadCount] = useState(0);
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);

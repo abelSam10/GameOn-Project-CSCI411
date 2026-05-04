@@ -728,6 +728,21 @@ app.get('/api/messages/:userId/conversations', async (req: Request, res: Respons
   }
 });
 
+// GET /api/messages/:userId/unread-count — get total unread messages and invites count
+app.get('/api/messages/:userId/unread-count', async (req: Request, res: Response) => {
+  const { userId } = req.params;
+  try {
+    const [messageCount, inviteCount] = await Promise.all([
+      Message.countDocuments({ receiver: userId, isRead: false }),
+      Invite.countDocuments({ receiver: userId, isRead: false }),
+    ]);
+    return res.json({ unreadCount: messageCount + inviteCount });
+  } catch (err) {
+    console.error(err);
+    return res.status(500).json({ error: 'Server error' });
+  }
+});
+
 // GET /api/messages/:userId/:otherUserId — get conversation between two users
 app.get('/api/messages/:userId/:otherUserId', async (req: Request, res: Response) => {
   const { userId, otherUserId } = req.params;
@@ -739,21 +754,6 @@ app.get('/api/messages/:userId/:otherUserId', async (req: Request, res: Response
       ],
     }).sort({ sentDateTime: 1 });
     return res.json(messages);
-  } catch (err) {
-    console.error(err);
-    return res.status(500).json({ error: 'Server error' });
-  }
-});
-
-// GET /api/messages/:userId/unread-count — get total unread messages and invites count
-app.get('/api/messages/:userId/unread-count', async (req: Request, res: Response) => {
-  const { userId } = req.params;
-  try {
-    const [messageCount, inviteCount] = await Promise.all([
-      Message.countDocuments({ receiver: userId, isRead: false }),
-      Invite.countDocuments({ receiver: userId, isRead: false }),
-    ]);
-    return res.json({ unreadCount: messageCount + inviteCount });
   } catch (err) {
     console.error(err);
     return res.status(500).json({ error: 'Server error' });

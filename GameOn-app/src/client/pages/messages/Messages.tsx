@@ -32,9 +32,9 @@ export default function MessagesPage() {
   const [error, setError] = useState<string | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
-  const currentUser = localStorage.getItem('userId') || '';
+  const [currentUser] = useState(() => localStorage.getItem('userId') || '');
 
-  useEffect(() => { loadConversations(); loadGames(); }, []);
+  useEffect(() => { loadConversations(); loadGames(); }, [currentUser]);
 
   useEffect(() => {
     const params = new URLSearchParams(location.search);
