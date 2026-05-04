@@ -1,12 +1,9 @@
-import { Pool } from 'pg';
+import mysql from 'mysql2/promise';
 import mongoose from 'mongoose';
 import dotenv from 'dotenv';
 dotenv.config();
 
-export const pool = new Pool({
-  connectionString: process.env.DATABASE_URL,
-  ssl: false,
-});
+export const pool = mysql.createPool(process.env.DATABASE_URL!);
 
 // MongoDB Connection
 export const connectMongoDB = async () => {

@@ -19,11 +19,11 @@ app.use(express.json());
 // ============================================================
 
 const getUserName = async (userId: string): Promise<string> => {
-  const result = await pool.query('SELECT first_name, last_name FROM users WHERE user_id = $1', [userId]);
-  if (result.rows.length === 0) {
+  const [rows]: any = await pool.query('SELECT first_name, last_name FROM users WHERE user_id = ?', [userId]);
+  if (rows.length === 0) {
     throw new Error('User not found');
   }
-  const { first_name, last_name } = result.rows[0];
+  const { first_name, last_name } = rows[0];
   return `${first_name} ${last_name}`;
 };
 
@@ -46,15 +46,18 @@ app.post('/api/auth/register', async (req: Request, res: Response) => {
   }
   try {
     const password_hash = await bcrypt.hash(password, 10);
-    const result = await pool.query(
+    const [result]: any = await pool.query(
       `INSERT INTO users (first_name, last_name, email, password_hash, role)
-       VALUES ($1, $2, $3, $4, $5)
-       RETURNING user_id, first_name, last_name, email, role`,
+       VALUES (?, ?, ?, ?, ?)`,
       [first_name, last_name, email, password_hash, role]
     );
-    return res.status(201).json({ success: true, user: result.rows[0] });
+    const [newUser]: any = await pool.query(
+      `SELECT user_id, first_name, last_name, email, role FROM users WHERE user_id = ?`,
+      [result.insertId]
+    );
+    return res.status(201).json({ success: true, user: newUser[0] });
   } catch (err: any) {
-    if (err.code === '23505') {
+    if (err.code === 'ER_DUP_ENTRY') {
       return res.status(409).json({ error: 'Email already in use' });
     }
     console.error(err);
@@ -68,11 +71,11 @@ app.post('/api/auth/login', async (req: Request, res: Response) => {
     return res.status(400).json({ error: 'Email and password are required' });
   }
   try {
-    const result = await pool.query('SELECT * FROM users WHERE email = $1', [email]);
-    if (result.rows.length === 0) {
+    const [rows]: any = await pool.query('SELECT * FROM users WHERE email = ?', [email]);
+    if (rows.length === 0) {
       return res.status(401).json({ error: 'Invalid email or password' });
     }
-    const user = result.rows[0];
+    const user = rows[0];
     const match = await bcrypt.compare(password, user.password_hash);
     if (!match) {
       return res.status(401).json({ error: 'Invalid email or password' });
@@ -104,16 +107,16 @@ app.get('/api/users/search', async (req: Request, res: Response) => {
   }
   try {
     const term = `%${query.toLowerCase()}%`;
-    const result = await pool.query(
+    const [rows]: any = await pool.query(
       `SELECT user_id, first_name, last_name, email
        FROM users
-       WHERE lower(first_name || ' ' || last_name) LIKE $1
-          OR lower(email) LIKE $1
+       WHERE LOWER(CONCAT(first_name, ' ', last_name)) LIKE ?
+          OR LOWER(email) LIKE ?
        ORDER BY first_name, last_name
        LIMIT 20`,
-      [term]
+      [term, term]
     );
-    return res.json(result.rows.map((row) => ({
+    return res.json(rows.map((row: any) => ({
       user_id: row.user_id,
       first_name: row.first_name,
       last_name: row.last_name,
@@ -129,49 +132,49 @@ app.get('/api/users/search', async (req: Request, res: Response) => {
 app.get('/api/users/:id', async (req: Request, res: Response) => {
   const { id } = req.params;
   try {
-    const result = await pool.query(
+    const [userRows]: any = await pool.query(
       `SELECT user_id, first_name, last_name, email, role, phone, profile_pic_url, bio, skill_level, created_at
        FROM users
-       WHERE user_id = $1`,
+       WHERE user_id = ?`,
       [id]
     );
-    if (result.rows.length === 0) {
+    if (userRows.length === 0) {
       return res.status(404).json({ error: 'User not found' });
     }
-    const user = result.rows[0];
-    
+    const user = userRows[0];
+
     // Get user's sports
-    const sportsResult = await pool.query(
+    const [sportsRows]: any = await pool.query(
       `SELECT s.sport_name
        FROM user_sports us
        JOIN sports s ON us.sport_id = s.sport_id
-       WHERE us.user_id = $1
+       WHERE us.user_id = ?
        ORDER BY s.sport_name`,
       [id]
     );
-    
+
     // Get user's positions
-    const positionsResult = await pool.query(
+    const [positionsRows]: any = await pool.query(
       `SELECT p.position_name
        FROM user_positions up
        JOIN positions p ON up.position_id = p.position_id
-       WHERE up.user_id = $1
+       WHERE up.user_id = ?
        ORDER BY p.position_name`,
       [id]
     );
-    
+
     // Get followers count
-    const followersResult = await pool.query(
-      'SELECT COUNT(*) as count FROM followers WHERE following_id = $1',
+    const [followersRows]: any = await pool.query(
+      'SELECT COUNT(*) as count FROM followers WHERE following_id = ?',
       [id]
     );
-    
+
     // Get following count
-    const followingResult = await pool.query(
-      'SELECT COUNT(*) as count FROM followers WHERE follower_id = $1',
+    const [followingRows]: any = await pool.query(
+      'SELECT COUNT(*) as count FROM followers WHERE follower_id = ?',
       [id]
     );
-    
+
     return res.json({
       user_id: user.user_id,
       name: `${user.first_name} ${user.last_name}`,
@@ -183,10 +186,10 @@ app.get('/api/users/:id', async (req: Request, res: Response) => {
       profile_pic_url: user.profile_pic_url,
       bio: user.bio,
       skill_level: user.skill_level,
-      sports: sportsResult.rows.map(r => r.sport_name),
-      positions: positionsResult.rows.map(r => r.position_name),
-      followers: parseInt(followersResult.rows[0].count),
-      following: parseInt(followingResult.rows[0].count),
+      sports: sportsRows.map((r: any) => r.sport_name),
+      positions: positionsRows.map((r: any) => r.position_name),
+      followers: parseInt(followersRows[0].count),
+      following: parseInt(followingRows[0].count),
       created_at: user.created_at,
     });
   } catch (err) {
@@ -199,7 +202,7 @@ app.get('/api/users/:id', async (req: Request, res: Response) => {
 app.get('/api/users/:id/games', async (req: Request, res: Response) => {
   const { id } = req.params;
   try {
-    const result = await pool.query(
+    const [rows]: any = await pool.query(
       `SELECT g.game_id, s.sport_name, g.scheduled_time, g.status,
               CASE WHEN gp.team_id IS NOT NULL THEN t.score ELSE NULL END as team_score,
               gr.winning_team_id, t.team_id = gr.winning_team_id as won
@@ -208,13 +211,13 @@ app.get('/api/users/:id/games', async (req: Request, res: Response) => {
        JOIN sports s ON g.sport_id = s.sport_id
        LEFT JOIN teams t ON gp.team_id = t.team_id
        LEFT JOIN game_results gr ON g.game_id = gr.game_id
-       WHERE gp.user_id = $1 AND g.status IN ('completed', 'cancelled')
+       WHERE gp.user_id = ? AND g.status IN ('completed', 'cancelled')
        ORDER BY g.scheduled_time DESC
        LIMIT 20`,
       [id]
     );
-    
-    return res.json(result.rows.map(row => ({
+
+    return res.json(rows.map((row: any) => ({
       game_id: row.game_id,
       sport: row.sport_name,
       date: row.scheduled_time,
@@ -231,30 +234,30 @@ app.get('/api/users/:id/stats', async (req: Request, res: Response) => {
   const { id } = req.params;
   try {
     // Get total games played
-    const gamesResult = await pool.query(
+    const [gamesRows]: any = await pool.query(
       `SELECT COUNT(*) as total_games
        FROM game_players gp
        JOIN games g ON gp.game_id = g.game_id
-       WHERE gp.user_id = $1 AND g.status = 'completed'`,
+       WHERE gp.user_id = ? AND g.status = 'completed'`,
       [id]
     );
-    
-    const totalGames = parseInt(gamesResult.rows[0].total_games);
-    
+
+    const totalGames = parseInt(gamesRows[0].total_games);
+
     // Get wins (assuming user was on winning team)
-    const winsResult = await pool.query(
+    const [winsRows]: any = await pool.query(
       `SELECT COUNT(*) as wins
        FROM game_players gp
        JOIN games g ON gp.game_id = g.game_id
        JOIN game_results gr ON g.game_id = gr.game_id
-       WHERE gp.user_id = $1 AND g.status = 'completed' AND gp.team_id = gr.winning_team_id`,
+       WHERE gp.user_id = ? AND g.status = 'completed' AND gp.team_id = gr.winning_team_id`,
       [id]
     );
-    
-    const wins = parseInt(winsResult.rows[0].wins);
+
+    const wins = parseInt(winsRows[0].wins);
     const losses = totalGames - wins;
-    const winRate = totalGames > 0 ? Math.round((wins / totalGames) * 1000) / 10 : 0; // One decimal place
-    
+    const winRate = totalGames > 0 ? Math.round((wins / totalGames) * 1000) / 10 : 0;
+
     return res.json({
       gamesPlayed: totalGames,
       wins: wins,
@@ -272,11 +275,11 @@ app.put('/api/users/:id', async (req: Request, res: Response) => {
   const { id } = req.params;
   const { bio } = req.body;
   try {
-    const result = await pool.query(
-      `UPDATE users SET bio = $1, updated_at = CURRENT_TIMESTAMP WHERE user_id = $2 RETURNING user_id`,
+    const [result]: any = await pool.query(
+      `UPDATE users SET bio = ?, updated_at = CURRENT_TIMESTAMP WHERE user_id = ?`,
       [bio, id]
     );
-    if (result.rows.length === 0) {
+    if (result.affectedRows === 0) {
       return res.status(404).json({ error: 'User not found' });
     }
     return res.json({ success: true });
@@ -292,8 +295,8 @@ app.put('/api/users/:id', async (req: Request, res: Response) => {
 
 app.get('/api/sports', async (_req: Request, res: Response) => {
   try {
-    const result = await pool.query('SELECT sport_id, sport_name FROM sports ORDER BY sport_name');
-    return res.json(result.rows);
+    const [rows]: any = await pool.query('SELECT sport_id, sport_name FROM sports ORDER BY sport_name');
+    return res.json(rows);
   } catch (err) {
     console.error(err);
     return res.status(500).json({ error: 'Server error' });
@@ -306,10 +309,10 @@ app.get('/api/sports', async (_req: Request, res: Response) => {
 
 app.get('/api/locations', async (_req: Request, res: Response) => {
   try {
-    const result = await pool.query(
+    const [rows]: any = await pool.query(
       'SELECT location_id, name, address, latitude, longitude FROM locations ORDER BY name'
     );
-    return res.json(result.rows);
+    return res.json(rows);
   } catch (err) {
     console.error(err);
     return res.status(500).json({ error: 'Server error' });
@@ -324,7 +327,7 @@ app.get('/api/locations', async (_req: Request, res: Response) => {
 app.get('/api/games/my/:userId', async (req: Request, res: Response) => {
   const { userId } = req.params;
   try {
-    const result = await pool.query(
+    const [rows]: any = await pool.query(
       `SELECT g.game_id, s.sport_name, l.name AS location_name, l.address,
               g.status, g.scheduled_time, g.max_players, g.current_players,
               g.skill_level_req
@@ -332,11 +335,11 @@ app.get('/api/games/my/:userId', async (req: Request, res: Response) => {
        JOIN games g ON gp.game_id = g.game_id
        JOIN sports s ON g.sport_id = s.sport_id
        JOIN locations l ON g.location_id = l.location_id
-       WHERE gp.user_id = $1 AND g.status != 'cancelled'
+       WHERE gp.user_id = ? AND g.status != 'cancelled'
        ORDER BY g.scheduled_time ASC`,
       [userId]
     );
-    return res.json(result.rows);
+    return res.json(rows);
   } catch (err) {
     console.error(err);
     return res.status(500).json({ error: 'Server error' });
@@ -349,15 +352,14 @@ app.get('/api/games', async (req: Request, res: Response) => {
   try {
     let query = 'SELECT * FROM vw_active_games WHERE 1=1';
     const params: any[] = [];
-    let idx = 1;
-    if (sport_name) { query += ` AND sport_name = $${idx++}`; params.push(sport_name); }
-    if (status) { query += ` AND status = $${idx++}`; params.push(status); }
-    if (skill_level_req) { query += ` AND skill_level_req = $${idx++}`; params.push(skill_level_req); }
-    if (date_from) { query += ` AND scheduled_time >= $${idx++}`; params.push(date_from); }
-    if (date_to) { query += ` AND scheduled_time <= $${idx++}`; params.push(date_to); }
+    if (sport_name) { query += ' AND sport_name = ?'; params.push(sport_name); }
+    if (status) { query += ' AND status = ?'; params.push(status); }
+    if (skill_level_req) { query += ' AND skill_level_req = ?'; params.push(skill_level_req); }
+    if (date_from) { query += ' AND scheduled_time >= ?'; params.push(date_from); }
+    if (date_to) { query += ' AND scheduled_time <= ?'; params.push(date_to); }
     query += ' ORDER BY scheduled_time ASC';
-    const result = await pool.query(query, params);
-    return res.json(result.rows);
+    const [rows]: any = await pool.query(query, params);
+    return res.json(rows);
   } catch (err) {
     console.error(err);
     return res.status(500).json({ error: 'Server error' });
@@ -368,29 +370,29 @@ app.get('/api/games', async (req: Request, res: Response) => {
 app.get('/api/games/:id', async (req: Request, res: Response) => {
   const { id } = req.params;
   try {
-    const gameResult = await pool.query(
+    const [gameRows]: any = await pool.query(
       `SELECT g.game_id, s.sport_name, l.name AS location_name, l.address,
               g.status, g.scheduled_time, g.max_players, g.current_players,
               g.skill_level_req, g.created_by,
-              u.first_name || ' ' || u.last_name AS created_by_name
+              CONCAT(u.first_name, ' ', u.last_name) AS created_by_name
        FROM games g
        JOIN sports s ON g.sport_id = s.sport_id
        JOIN locations l ON g.location_id = l.location_id
        JOIN users u ON g.created_by = u.user_id
-       WHERE g.game_id = $1`,
+       WHERE g.game_id = ?`,
       [id]
     );
-    if (gameResult.rows.length === 0) {
+    if (gameRows.length === 0) {
       return res.status(404).json({ error: 'Game not found' });
     }
-    const playersResult = await pool.query(
-      `SELECT u.user_id, u.first_name || ' ' || u.last_name AS full_name, u.skill_level
+    const [playersRows]: any = await pool.query(
+      `SELECT u.user_id, CONCAT(u.first_name, ' ', u.last_name) AS full_name, u.skill_level
        FROM game_players gp
        JOIN users u ON gp.user_id = u.user_id
-       WHERE gp.game_id = $1 AND gp.status != 'left'`,
+       WHERE gp.game_id = ? AND gp.status != 'left'`,
       [id]
     );
-    return res.json({ ...gameResult.rows[0], players: playersResult.rows });
+    return res.json({ ...gameRows[0], players: playersRows });
   } catch (err) {
     console.error(err);
     return res.status(500).json({ error: 'Server error' });
@@ -404,13 +406,12 @@ app.post('/api/games', async (req: Request, res: Response) => {
     return res.status(400).json({ error: 'sport_id, location_id, created_by, scheduled_time, and max_players are required' });
   }
   try {
-    const result = await pool.query(
+    const [result]: any = await pool.query(
       `INSERT INTO games (sport_id, location_id, created_by, scheduled_time, max_players, skill_level_req)
-       VALUES ($1, $2, $3, $4, $5, $6)
-       RETURNING game_id`,
+       VALUES (?, ?, ?, ?, ?, ?)`,
       [sport_id, location_id, created_by, scheduled_time, max_players, skill_level_req || 'any']
     );
-    return res.status(201).json({ success: true, game_id: result.rows[0].game_id });
+    return res.status(201).json({ success: true, game_id: result.insertId });
   } catch (err) {
     console.error(err);
     return res.status(500).json({ error: 'Server error' });
@@ -424,11 +425,11 @@ app.put('/api/games/:id', async (req: Request, res: Response) => {
   try {
     await pool.query(
       `UPDATE games SET
-         scheduled_time = COALESCE($1, scheduled_time),
-         max_players    = COALESCE($2, max_players),
-         skill_level_req = COALESCE($3, skill_level_req),
-         status          = COALESCE($4, status)
-       WHERE game_id = $5`,
+         scheduled_time  = COALESCE(?, scheduled_time),
+         max_players     = COALESCE(?, max_players),
+         skill_level_req = COALESCE(?, skill_level_req),
+         status          = COALESCE(?, status)
+       WHERE game_id = ?`,
       [scheduled_time || null, max_players || null, skill_level_req || null, status || null, id]
     );
     return res.json({ success: true });
@@ -442,7 +443,7 @@ app.put('/api/games/:id', async (req: Request, res: Response) => {
 app.delete('/api/games/:id', async (req: Request, res: Response) => {
   const { id } = req.params;
   try {
-    await pool.query(`UPDATE games SET status = 'cancelled' WHERE game_id = $1`, [id]);
+    await pool.query(`UPDATE games SET status = 'cancelled' WHERE game_id = ?`, [id]);
     return res.json({ success: true });
   } catch (err) {
     console.error(err);
@@ -457,16 +458,16 @@ app.post('/api/games/:id/join', async (req: Request, res: Response) => {
   if (!user_id) return res.status(400).json({ error: 'user_id is required' });
   try {
     await pool.query(
-      `INSERT INTO game_players (game_id, user_id) VALUES ($1, $2)`,
+      `INSERT INTO game_players (game_id, user_id) VALUES (?, ?)`,
       [id, user_id]
     );
     await pool.query(
-      `UPDATE games SET current_players = current_players + 1 WHERE game_id = $1`,
+      `UPDATE games SET current_players = current_players + 1 WHERE game_id = ?`,
       [id]
     );
     return res.status(201).json({ success: true });
   } catch (err: any) {
-    if (err.code === '23505') {
+    if (err.code === 'ER_DUP_ENTRY') {
       return res.status(409).json({ error: 'Already joined this game' });
     }
     console.error(err);
@@ -480,15 +481,15 @@ app.delete('/api/games/:id/leave', async (req: Request, res: Response) => {
   const { user_id } = req.body;
   if (!user_id) return res.status(400).json({ error: 'user_id is required' });
   try {
-    const result = await pool.query(
-      `DELETE FROM game_players WHERE game_id = $1 AND user_id = $2`,
+    const [result]: any = await pool.query(
+      `DELETE FROM game_players WHERE game_id = ? AND user_id = ?`,
       [id, user_id]
     );
-    if (result.rowCount === 0) {
+    if (result.affectedRows === 0) {
       return res.status(404).json({ error: 'Not joined in this game' });
     }
     await pool.query(
-      `UPDATE games SET current_players = GREATEST(current_players - 1, 0) WHERE game_id = $1`,
+      `UPDATE games SET current_players = GREATEST(current_players - 1, 0) WHERE game_id = ?`,
       [id]
     );
     return res.json({ success: true });
@@ -508,10 +509,10 @@ app.get('/api/clubs', async (req: Request, res: Response) => {
   try {
     let query = 'SELECT * FROM vw_club_overview WHERE 1=1';
     const params: any[] = [];
-    if (sport_name) { query += ' AND sport_name = $1'; params.push(sport_name); }
+    if (sport_name) { query += ' AND sport_name = ?'; params.push(sport_name); }
     query += ' ORDER BY club_name ASC';
-    const result = await pool.query(query, params);
-    return res.json(result.rows);
+    const [rows]: any = await pool.query(query, params);
+    return res.json(rows);
   } catch (err) {
     console.error(err);
     return res.status(500).json({ error: 'Server error' });
@@ -522,17 +523,17 @@ app.get('/api/clubs', async (req: Request, res: Response) => {
 app.get('/api/clubs/my/:userId', async (req: Request, res: Response) => {
   const { userId } = req.params;
   try {
-    const result = await pool.query(
+    const [rows]: any = await pool.query(
       `SELECT c.club_id, c.club_name, s.sport_name, c.city, c.state,
               c.description, c.founded_year, cm.member_role
        FROM club_members cm
        JOIN clubs c ON cm.club_id = c.club_id
        JOIN sports s ON c.sport_id = s.sport_id
-       WHERE cm.user_id = $1
+       WHERE cm.user_id = ?
        ORDER BY c.club_name ASC`,
       [userId]
     );
-    return res.json(result.rows);
+    return res.json(rows);
   } catch (err) {
     console.error(err);
     return res.status(500).json({ error: 'Server error' });
@@ -543,27 +544,27 @@ app.get('/api/clubs/my/:userId', async (req: Request, res: Response) => {
 app.get('/api/clubs/:id', async (req: Request, res: Response) => {
   const { id } = req.params;
   try {
-    const clubResult = await pool.query(
+    const [clubRows]: any = await pool.query(
       `SELECT c.club_id, c.club_name, s.sport_name, c.city, c.state,
               c.description, c.founded_year
        FROM clubs c
        JOIN sports s ON c.sport_id = s.sport_id
-       WHERE c.club_id = $1`,
+       WHERE c.club_id = ?`,
       [id]
     );
-    if (clubResult.rows.length === 0) {
+    if (clubRows.length === 0) {
       return res.status(404).json({ error: 'Club not found' });
     }
-    const membersResult = await pool.query(
-      `SELECT u.user_id, u.first_name || ' ' || u.last_name AS full_name,
+    const [membersRows]: any = await pool.query(
+      `SELECT u.user_id, CONCAT(u.first_name, ' ', u.last_name) AS full_name,
               cm.member_role, cm.joined_date
        FROM club_members cm
        JOIN users u ON cm.user_id = u.user_id
-       WHERE cm.club_id = $1
+       WHERE cm.club_id = ?
        ORDER BY cm.joined_date ASC`,
       [id]
     );
-    return res.json({ ...clubResult.rows[0], members: membersResult.rows });
+    return res.json({ ...clubRows[0], members: membersRows });
   } catch (err) {
     console.error(err);
     return res.status(500).json({ error: 'Server error' });
@@ -577,13 +578,12 @@ app.post('/api/clubs', async (req: Request, res: Response) => {
     return res.status(400).json({ error: 'club_name and sport_id are required' });
   }
   try {
-    const result = await pool.query(
+    const [result]: any = await pool.query(
       `INSERT INTO clubs (club_name, sport_id, city, state, description, founded_year)
-       VALUES ($1, $2, $3, $4, $5, $6)
-       RETURNING club_id`,
+       VALUES (?, ?, ?, ?, ?, ?)`,
       [club_name, sport_id, city || null, state || null, description || null, founded_year || null]
     );
-    return res.status(201).json({ success: true, club_id: result.rows[0].club_id });
+    return res.status(201).json({ success: true, club_id: result.insertId });
   } catch (err) {
     console.error(err);
     return res.status(500).json({ error: 'Server error' });
@@ -597,12 +597,12 @@ app.put('/api/clubs/:id', async (req: Request, res: Response) => {
   try {
     await pool.query(
       `UPDATE clubs SET
-         club_name    = COALESCE($1, club_name),
-         city         = COALESCE($2, city),
-         state        = COALESCE($3, state),
-         description  = COALESCE($4, description),
-         founded_year = COALESCE($5, founded_year)
-       WHERE club_id = $6`,
+         club_name    = COALESCE(?, club_name),
+         city         = COALESCE(?, city),
+         state        = COALESCE(?, state),
+         description  = COALESCE(?, description),
+         founded_year = COALESCE(?, founded_year)
+       WHERE club_id = ?`,
       [club_name || null, city || null, state || null, description || null, founded_year || null, id]
     );
     return res.json({ success: true });
@@ -616,7 +616,7 @@ app.put('/api/clubs/:id', async (req: Request, res: Response) => {
 app.delete('/api/clubs/:id', async (req: Request, res: Response) => {
   const { id } = req.params;
   try {
-    await pool.query('DELETE FROM clubs WHERE club_id = $1', [id]);
+    await pool.query('DELETE FROM clubs WHERE club_id = ?', [id]);
     return res.json({ success: true });
   } catch (err) {
     console.error(err);
@@ -631,12 +631,12 @@ app.post('/api/clubs/:id/join', async (req: Request, res: Response) => {
   if (!user_id) return res.status(400).json({ error: 'user_id is required' });
   try {
     await pool.query(
-      `INSERT INTO club_members (club_id, user_id) VALUES ($1, $2)`,
+      `INSERT INTO club_members (club_id, user_id) VALUES (?, ?)`,
       [id, user_id]
     );
     return res.status(201).json({ success: true });
   } catch (err: any) {
-    if (err.code === '23505') {
+    if (err.code === 'ER_DUP_ENTRY') {
       return res.status(409).json({ error: 'Already a member of this club' });
     }
     console.error(err);
@@ -650,11 +650,11 @@ app.delete('/api/clubs/:id/leave', async (req: Request, res: Response) => {
   const { user_id } = req.body;
   if (!user_id) return res.status(400).json({ error: 'user_id is required' });
   try {
-    const result = await pool.query(
-      `DELETE FROM club_members WHERE club_id = $1 AND user_id = $2`,
+    const [result]: any = await pool.query(
+      `DELETE FROM club_members WHERE club_id = ? AND user_id = ?`,
       [id, user_id]
     );
-    if (result.rowCount === 0) {
+    if (result.affectedRows === 0) {
       return res.status(404).json({ error: 'Not a member of this club' });
     }
     return res.json({ success: true });
@@ -672,7 +672,6 @@ app.delete('/api/clubs/:id/leave', async (req: Request, res: Response) => {
 app.get('/api/messages/:userId/conversations', async (req: Request, res: Response) => {
   const { userId } = req.params;
   try {
-    // Get unique conversation partners and last message for each
     const conversations = await Message.aggregate([
       {
         $match: {
@@ -929,7 +928,6 @@ if (process.env.NODE_ENV === 'production') {
 
 const port = Number(process.env.PORT || 4000);
 
-// Initialize MongoDB connection before starting server
 connectMongoDB().then(() => {
   app.listen(port, () => {
     console.log(`GameOn API server started on http://localhost:${port}`);
